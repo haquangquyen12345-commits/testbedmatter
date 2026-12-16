@@ -1,10 +1,10 @@
-# Thread Capture V2.3 — ESP32-C6
+# Thread Capture V2.7 — ESP32-C6
 
 Baseline kiểm chứng nguyên lý của Testbed Matter: ESP-IDF v5.5.3, OpenThread, capture tại giao diện driver IEEE 802.15.4, không bật promiscuous mode. UART0 921600 baud, 8N1, TX GPIO16 / RX GPIO17, hàng đợi khoảng 48 KiB, CRC16. PCAPNG + IEEE 802.15.4 TAP (283), raw CSV và summary CSV.
 
 ## Source và cấu hình
 
-- capture.c / capture.h: 5 linker wrapper, metadata, đo capture_us và task UART.
+- capture.c / capture.h: 5 linker wrapper (3 hook capture, 2 chuyển tiếp), queue thô DRAM, đo capture_us tại wrapper và task UART.
 - esp_ot_cli.c: Auto Start từ dataset NVS, task ICMPv6 tự động (8,16,32,48,64,80,96 byte; 50 lần gửi mỗi mức, cách nhau 200 ms).
 - setup.py: tạo project DUT từ ot_cli chính thức, giữ SDK nguyên vẹn; địa chỉ peer được cấu hình khi tạo project.
 - receive_tap.py: giải mã binary record, CRC, sequence, PCAPNG/TAP, CSV.
@@ -33,15 +33,17 @@ Board B: ví dụ ot_cli nguyên bản, UART console, Auto Start=y. Hai board c�
 Cấp nguồn B, cắm UART của A, đóng monitor trên cổng đó, chạy từ thư mục thread:
 
 ```powershell
-python -u receive_tap.py COM12 --baud 921600 --prefix thread_test
+python -u receive_tap.py COM12 --baud 921600 --requests --prefix test08_v27
 ```
 
-Reset A sau khi Python mở COM. Task chờ mạng attach và thời gian ổn định trước khi phát ping. Sau khi bài test kết thúc, Ctrl+C để hoàn tất .pcapng, _raw.csv và _summary.csv. Mở PCAPNG bằng Wireshark; RSSI/LQI chỉ có ý nghĩa với RX và RX_ACK. Channel TX_OK có thể chưa có. Packet comments lưu metadata riêng.
+Reset A sau khi Python mở COM. Task chờ mạng attach và thời gian ổn định trước khi phát ping. Sau khi bài test kết thúc, Ctrl+C để hoàn tất .pcapng, _raw.csv và _summary.csv. Mở PCAPNG bằng Wireshark; RSSI/LQI chỉ có ý nghĩa với RX. Packet comments lưu metadata riêng.
 
-## Phạm vi đo
+## Phạm vi đo V2.7
 
-TX_REQUEST là capture trước API transmit, RX là capture tại receive_done. TX_OK/TX_FAIL ghi kết quả driver, RX_ACK ghi ACK nhận. PCAPNG mặc định chỉ xuất TX_OK/RX/RX_ACK; --requests thay TX_OK bằng TX_REQUEST. capture_us đo từ trước lock tới sau copy/metadata, không gồm công bố slot cuối, unlock, UART hay thời gian trên sóng. MAC frame tối đa 125 byte không FCS. TX buffer không nhất thiết giống dữ liệu trên sóng sau bảo mật phần cứng.
+Chỉ capture TX_REQUEST và RX; callback TX completion/failure chuyển tiếp nguyên bản. Bắt buộc dùng `--requests` để xuất TX_REQUEST vào PCAPNG. TX_REQUEST không xác nhận truyền thành công. Không suy ra tỷ lệ MAC retry/failure từ bản này.
+
+`capture_us` đo tại wrapper từ trước lấy channel (TX) hoặc gọi capture (RX) đến sau khi capture_frame trả về: kiểm tra đầu vào, lock, chọn slot, memcpy prefix + MAC không FCS, snapshot metadata cần thiết, publish queue, unlock. Không gồm thao tác atomic cuối để công bố thời gian, driver gốc, UART hoặc toàn bộ tác động gián tiếp của task nền. Record pending không được consumer giải phóng trước khi thời gian hoàn tất. Queue thô cấp phát tĩnh trong DRAM với ngân sách 48 KiB, số slot tính theo sizeof(capture_slot_t). Task UART tạo record wire 38 byte header, chuyển length PSDU thành MAC length, tính CRC16 và gửi UART; định dạng parser không đổi. Không đọc hai vị trí FCS (TX có thể chưa có FCS thực).
 
 ## Trạng thái
 
-Bản tái lập từ source đã trao đổi và các thay đổi đã kiểm thử trên hai board: 921600 baud, CLI/extension tắt, task auto ping bật, PCAPNG/TAP. Test 04 báo drop/gaps/bad records = 0; TX/RX trung bình khoảng 9 microsecond trong phạm vi đo trên. Đây không phải cam kết không mất frame vô tuyến. Chưa build lại bản đóng gói GitHub; chưa có Wireshark live, UDP benchmark, tách file theo boot epoch hoặc đo toàn bộ wrapper. Không chứa dataset, log/capture thực nghiệm, build artifacts hay địa chỉ riêng của peer.
+V2.7 chưa build bằng ESP-IDF v5.5.3 hoặc flash/benchmark trên board; cần kiểm tra map/ELF cho IRAM và các hàm con, atomic, và chạy kiểm thử. Không dùng kết quả V2.3/V2.5 làm số liệu V2.7. Không chứa dataset hoặc log thực nghiệm. Để đánh giá ảnh hưởng mạng, cần đo đối chứng capture bật/tắt với cùng tải và cấu hình.
